@@ -1,0 +1,49 @@
+/* TrainingDay screens. Shared look in style.css (copied from Hangr Lab), guide blocks in guide.css (from Hangr Ops). */
+.brand b{font-size:21px}.brand b span,#mtop b span{font-size:.82em}
+.td-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-bottom:22px}
+.td-card{display:flex;flex-direction:column;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;text-decoration:none;color:var(--ink);box-shadow:0 1px 2px rgba(22,32,46,.04);transition:border-color .15s,transform .15s}
+.td-card:hover{border-color:var(--brass);transform:translateY(-1px)}
+.td-card h3{margin:0;font-family:var(--serif);font-weight:600;font-size:19px;letter-spacing:-.01em}
+.td-card p{margin:0;color:var(--mute);font-size:13.5px;line-height:1.5}
+.td-card .tr-meta{margin-top:auto}
+.td-h{font-family:var(--serif);font-size:16px;font-weight:600;margin:8px 0 10px;color:var(--accent)}
+.td-lesson{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px 28px;margin-bottom:16px;max-width:820px}
+.td-lesson h2{font-family:var(--serif);font-weight:600;font-size:22px;margin:0 0 14px}
+.td-lesson h3{font-family:var(--serif);font-weight:600;font-size:16px;margin:20px 0 8px}
+.td-lesson p,.td-lesson li{line-height:1.65}
+.td-lesson ul,.td-lesson ol{padding-left:22px}
+.td-lesson blockquote{margin:12px 0;padding:10px 14px;background:var(--accent-soft);border-radius:10px}
+.td-steps{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.td-steps button{border:1px solid var(--line);background:#fff;border-radius:99px;padding:3px 11px;font:inherit;font-size:12.5px;cursor:pointer;color:var(--mute)}
+.td-steps button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.td-steps button.seen:not(.on){color:var(--ink)}
+.td-q{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin-bottom:12px;max-width:820px}
+.td-q h3{margin:0 0 10px;font-size:15.5px;font-weight:600;line-height:1.45}
+.td-q label{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:9px;cursor:pointer;line-height:1.45}
+.td-q label:hover{background:var(--accent-soft)}
+.td-q input{margin-top:3px;flex:none;width:auto}
+.td-q.right{border-color:#B9D6C2}.td-q.wrong{border-color:#E9C4BB}
+.td-q .why{margin-top:8px;padding:10px 12px;border-radius:9px;font-size:13.5px;line-height:1.5}
+.td-q.right .why{background:var(--good-bg)}.td-q.wrong .why{background:var(--bad-bg)}
+.td-mx{overflow:auto;max-height:75vh;border:1px solid var(--line);border-radius:12px;background:#fff}
+.td-mx table{border-collapse:separate;border-spacing:0;font-size:12.5px}
+.td-mx th,.td-mx td{border-bottom:1px solid var(--line2);padding:6px 8px;white-space:nowrap}
+.td-mx thead th{position:sticky;top:0;background:var(--cloud);z-index:2;vertical-align:bottom;font-weight:500;max-width:110px;white-space:normal;line-height:1.25}
+.td-mx tbody th{position:sticky;left:0;background:#fff;z-index:1;text-align:left;font-weight:500}
+.td-mx thead th:first-child{left:0;z-index:3}
+.td-mx td{text-align:center;cursor:default}
+.td-mx td.click{cursor:pointer}
+.dot{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--chip);vertical-align:middle}
+.dot.done{background:var(--good)}.dot.expiring,.dot.awaiting_signoff{background:#D9A441}.dot.overdue,.dot.expired{background:var(--bad)}.dot.due{background:#fff;border:2px solid var(--bar)}.dot.optional{background:transparent;border:1px dashed var(--line)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:0 0 10px}.legend span{display:flex;gap:6px;align-items:center}
+.pinpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
+.pinpick button{border:1px solid var(--line);background:#fff;border-radius:12px;padding:14px 10px;font:inherit;font-weight:500;cursor:pointer;text-align:left}
+.pinpick button:hover{border-color:var(--brass)}
+.pinpad{display:grid;grid-template-columns:repeat(3,72px);gap:10px;justify-content:center;margin:16px 0}
+.pinpad button{height:60px;border-radius:12px;border:1px solid var(--line);background:#fff;font:600 22px var(--sans);cursor:pointer}
+.pinpad button:active{background:var(--accent-soft)}
+.pindots{display:flex;gap:12px;justify-content:center;margin:8px 0}.pindots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--ink)}.pindots i.f{background:var(--ink)}
+.chk{display:flex;gap:10px;align-items:flex-start;padding:7px 0;line-height:1.45}.chk input{width:auto;margin-top:3px}
+.setup td{vertical-align:top}.setup input[type=number]{width:70px}
+.pos-pick{max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:260px;font-size:12.5px}
+.pos-pick label{display:flex;gap:6px;align-items:center;padding:2px 0}.pos-pick input{width:auto}
