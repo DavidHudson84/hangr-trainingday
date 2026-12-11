@@ -385,10 +385,35 @@ async function matrixView() {
   app.innerHTML = `<div class="ph"><h1 class="pt"><small>${esc(S.me.org || '')}</small>Who is trained</h1></div>
     <div class="row ch"><div class="seg" id="mf">${[['all', 'Everyone'], ['office', 'Office'], ['floor', 'Plant, stores and drivers'], ['gaps', 'Overdue only']].map(([k, t]) => `<button data-k="${k}" class="${mxFilter === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>
     <div class="legend">${['done', 'expiring', 'awaiting_signoff', 'due', 'overdue', 'optional'].map(s => `<span><i class="dot ${s}"></i>${STATUS[s][0]}</span>`).join('')}</div>
-    <div class="td-mx" id="mx"></div><p class="note">Click a name or a dot to see that person's training and sign off hands-on skills.</p>`;
+    <div class="td-mx" id="mx"></div><p class="note">Click a name or a dot to see that person's training and sign off hands-on skills.</p>
+    ${S.me.is_admin ? `<div class="card" style="margin-top:16px"><h2>Mark several people as done <small>For long-serving staff who don't need to sit a course. Pick the course, tick the people, then press the button.</small></h2>
+      <div class="row" style="margin-bottom:8px"><select id="bC" style="min-width:300px">${courses.map(c => `<option value="${c.id}">${esc(c.title)}</option>`).join('')}</select>
+      <input id="bN" placeholder="Reason (optional)" style="min-width:220px"><input id="bQ" placeholder="Search names"></div>
+      <div class="pos-pick" id="bP" style="max-height:320px;columns:2"></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="bGo">Mark ticked people as done</button><span class="note" id="bM"></span></div></div>` : ''}`;
   $('#mf').onclick = e => { const x = e.target.closest('button'); if (!x) return; mxFilter = x.dataset.k; $$('#mf button').forEach(b => b.classList.toggle('on', b === x)); draw(); };
   $('#mx').onclick = e => { const td = e.target.closest('td[data-p]'); if (td) location.hash = `#/p/${td.dataset.p}`; };
   draw();
+  if (!S.me.is_admin) return;
+  // Admins can mark people done on draft courses too (e.g. long-serving staff before the induction goes live).
+  try {
+    const st = await rpc('tr_setup', {}, false);
+    const live = new Set(courses.map(c => c.id));
+    $('#bC').innerHTML = st.courses.filter(c => c.status !== 'retired').map(c => `<option value="${c.id}">${esc(c.title)}${live.has(c.id) ? '' : ' (draft)'}</option>`).join('');
+  } catch { /* keep the live list */ }
+  const drawBulk = () => {
+    const cid = $('#bC').value, q = $('#bQ').value.trim().toLowerCase();
+    const todo = people.filter(p => !['done', 'expiring'].includes(p.cells?.[cid]?.status));
+    $('#bP').innerHTML = todo.filter(p => !q || p.name.toLowerCase().includes(q)).map(p => `<label><input type="checkbox" value="${p.id}">${esc(p.name)}</label>`).join('') || '<p class="note">Everyone is done on this one.</p>';
+    $('#bM').textContent = `${todo.length} not done yet`;
+  };
+  $('#bC').onchange = drawBulk; $('#bQ').oninput = drawBulk; drawBulk();
+  $('#bGo').onclick = async () => {
+    const ids = $$('#bP input:checked').map(x => x.value); if (!ids.length) return toast('Tick at least one person.', true);
+    const t = $('#bC').selectedOptions[0].textContent;
+    if (!confirm(`Mark ${ids.length} ${ids.length === 1 ? 'person' : 'people'} as done on "${t}"?`)) return;
+    try { const n = await rpc('tr_mark_done', { p_people: ids, p_course: $('#bC').value, p_note: $('#bN').value }, false); toast(`${n} marked as done.`); matrixView(); } catch (e) { fail(e); }
+  };
 }
 
 /* ---------- One person: their standing, and sign-off for hands-on skills ---------- */
@@ -406,7 +431,14 @@ async function personView(id) {
       <label>Skill</label><select id="sc" style="min-width:320px">${rows.filter(({ c }) => c.practical || c.kind === 'checklist').map(({ c, x }) => `<option value="${c.id}">${esc(c.title)}${x.status === 'awaiting_signoff' ? ' (quiz passed, waiting)' : ''}</option>`).join('')}</select>
       <div id="sChecks" style="margin:10px 0"></div>
       <label>Note (optional)</label><textarea id="sn" rows="2" style="width:100%;max-width:620px"></textarea>
-      <div class="row" style="margin-top:10px"><button class="btn" id="sOk">Signed off</button><button class="btn ghost" id="sNo">Not yet</button><span class="note" id="sm"></span></div></div>` : ''}`;
+      <div class="row" style="margin-top:10px"><button class="btn" id="sOk">Signed off</button><button class="btn ghost" id="sNo">Not yet</button><span class="note" id="sm"></span></div></div>` : ''}
+    ${S.me.is_admin ? `<div class="card"><h2>Mark as done <small>For someone who already knows this, e.g. long-serving staff. It counts as done without the quiz or sign-off.</small></h2>
+      <div class="row"><select id="mdC" style="min-width:320px">${rows.filter(({ x }) => !['done', 'expiring'].includes(x.status)).map(({ c }) => `<option value="${c.id}">${esc(c.title)}</option>`).join('')}</select>
+      <input id="mdN" placeholder="Reason (optional)" style="min-width:240px"><button class="btn ghost" id="mdB">Mark as done</button></div></div>` : ''}`;
+  $('#mdB')?.addEventListener('click', async () => {
+    const cid = $('#mdC').value; if (!cid) return;
+    try { await rpc('tr_mark_done', { p_people: [id], p_course: cid, p_note: $('#mdN').value }, false); toast('Marked as done.'); S.mx = null; personView(id); } catch (e) { fail(e); }
+  });
   if (!canSign) return;
   const drawChecks = () => {
     const c = S.mx.courses.find(x => x.id === $('#sc').value);
