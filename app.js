@@ -348,7 +348,9 @@ async function guideView(c) {
       <div class="tr-meta">${st.status ? statChip(st.status) : ''}${c.minutes ? `<span>${c.minutes} min read</span>` : ''}</div></div>
     <div class="tr-wrap"><nav class="tr-toc"><div class="links">${secs.map((s, i) => `<a href="#trs-${s.id}" data-sec="${s.id}"><i>${i + 1}</i>${esc(s.title)}</a>`).join('')}</div></nav>
     <div>${secs.map((s, i) => `<section class="tr-sec" id="trs-${s.id}"><header><span class="n">${i + 1}</span><h2>${esc(s.title)}</h2>${s.who ? chip(s.who) : ''}</header>${(s.blocks || []).map(block).join('')}</section>`).join('')}
-      <div class="card tr-done">${st.done_at ? `<span>You ticked this off on ${fmtD(st.done_at)}.</span>` : '<span>Read it all the way through?</span><button class="btn" id="rd">I\'ve read this</button>'}</div></div></div>`;
+      <div class="card tr-done">${st.done_at && !['expiring', 'expired'].includes(st.status) ? `<span>You ticked this off on ${fmtD(st.done_at)}.</span>`
+        : st.done_at ? `<span>You last read this on ${fmtD(st.done_at)}. Your refresher is ${st.status === 'expired' ? 'due' : 'due soon'}: read it through again, then tick it.</span><button class="btn" id="rd">I've read this again</button>`
+        : '<span>Read it all the way through?</span><button class="btn" id="rd">I\'ve read this</button>'}</div></div></div>`;
   app.querySelector('.tr-wrap').addEventListener('click', e => {
     const a = e.target.closest('a[data-sec]');
     if (a) { e.preventDefault(); $(`#trs-${a.dataset.sec}`)?.scrollIntoView({ behavior: 'smooth' }); return; }
@@ -421,19 +423,29 @@ async function personView(id) {
   if (!S.mx) S.mx = await rpc('tr_matrix');
   const p = S.mx.people.find(x => x.id === id);
   if (!p) throw new Error('Person not found.');
-  const canSign = S.me.is_trainer || S.me.is_admin;
+  // Nobody signs off their own training except the owner (platform admin); the database refuses it, so don't offer it
+  const self = id === S.me.id;
+  const owner = self && !S.token ? await sb.rpc('is_platform_admin').then(r => r.data === true, () => false) : false;
+  const canSign = (S.me.is_trainer || S.me.is_admin) && (!self || owner);
   const rows = S.mx.courses.map(c => ({ c, x: p.cells?.[c.id] || {} }));
+  // Mark as done lists the same courses as the several-people card: live ones plus drafts (admins only)
+  let mdCourses = rows.map(({ c }) => ({ id: c.id, title: c.title, draft: false }));
+  if (S.me.is_admin) try {
+    const st = await rpc('tr_setup', {}, false), live = new Set(mdCourses.map(c => c.id));
+    mdCourses = st.courses.filter(c => c.status !== 'retired').map(c => ({ id: c.id, title: c.title, draft: !live.has(c.id) }));
+  } catch { /* keep the live list */ }
   app.innerHTML = `<div class="row noprint" style="margin-bottom:10px"><a href="#/matrix" class="note">← Who is trained</a></div>
     <div class="ph"><h1 class="pt"><small>${esc((p.positions || []).join(', ') || (p.kind === 'office' ? 'Office' : 'Floor'))}</small>${esc(p.name)}</h1></div>
     <div class="card"><div class="tw"><table><thead><tr><th>Course</th><th>Status</th><th>Done</th><th>Due / refresher</th><th>Best quiz</th></tr></thead><tbody>
       ${rows.map(({ c, x }) => `<tr><td>${esc(c.title)}</td><td>${statChip(x.status || 'optional')}${x.required ? '' : ''}</td><td>${fmtD(x.done_at)}</td><td>${fmtD(x.expires_at || x.due_at)}</td><td>${x.score ?? ''}</td></tr>`).join('')}</tbody></table></div></div>
-    ${canSign ? `<div class="card"><h2>Sign off a hands-on skill <small>${id === S.me.id ? 'This is you. Only the owner can sign off their own training.' : 'Watch them do it on a normal shift first.'}</small></h2>
+    ${canSign ? `<div class="card"><h2>Sign off a hands-on skill <small>${self ? 'This is you, and as the owner you can sign off your own.' : 'Watch them do it on a normal shift first.'}</small></h2>
       <label>Skill</label><select id="sc" style="min-width:320px">${rows.filter(({ c }) => c.practical || c.kind === 'checklist').map(({ c, x }) => `<option value="${c.id}">${esc(c.title)}${x.status === 'awaiting_signoff' ? ' (quiz passed, waiting)' : ''}</option>`).join('')}</select>
       <div id="sChecks" style="margin:10px 0"></div>
       <label>Note (optional)</label><textarea id="sn" rows="2" style="width:100%;max-width:620px"></textarea>
       <div class="row" style="margin-top:10px"><button class="btn" id="sOk">Signed off</button><button class="btn ghost" id="sNo">Not yet</button><span class="note" id="sm"></span></div></div>` : ''}
+    ${self && !canSign && (S.me.is_trainer || S.me.is_admin) ? `<p class="note">This is you. Another trainer signs off your hands-on skills; only the owner can sign off their own.</p>` : ''}
     ${S.me.is_admin ? `<div class="card"><h2>Mark as done <small>For someone who already knows this, e.g. long-serving staff. It counts as done without the quiz or sign-off.</small></h2>
-      <div class="row"><select id="mdC" style="min-width:320px">${rows.filter(({ x }) => !['done', 'expiring'].includes(x.status)).map(({ c }) => `<option value="${c.id}">${esc(c.title)}</option>`).join('')}</select>
+      <div class="row"><select id="mdC" style="min-width:320px">${mdCourses.filter(c => !['done', 'expiring'].includes(p.cells?.[c.id]?.status)).map(c => `<option value="${c.id}">${esc(c.title)}${c.draft ? ' (draft)' : ''}</option>`).join('')}</select>
       <input id="mdN" placeholder="Reason (optional)" style="min-width:240px"><button class="btn ghost" id="mdB">Mark as done</button></div></div>` : ''}`;
   $('#mdB')?.addEventListener('click', async () => {
     const cid = $('#mdC').value; if (!cid) return;
