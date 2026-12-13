@@ -220,9 +220,12 @@ const ICON = {
   book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5"/></svg>',
   grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
   cog: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>' };
+ICON.shield = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>';
+const canReport = () => S.me && !S.token && (S.me.is_admin || S.me.is_reader);
 const canMatrix = () => S.me && (S.me.is_trainer || S.me.is_reader || S.me.is_admin);
 function nav(cur) {
   const items = [['#/', 'My training', 'book', ''], ...(canMatrix() ? [['#/matrix', 'Who is trained', 'grid', 'matrix']] : []),
+    ...(canReport() ? [['#/report', 'Compliance report', 'shield', 'report']] : []),
     ...(S.me?.is_admin ? [['#/setup', 'Setup', 'cog', 'setup']] : [])];
   $('#nav').innerHTML = items.map(([h, t, i, k]) => `<div class="sec ${cur === k ? 'on' : ''}"><a href="${h}">${ICON[i]}${t}</a></div>`).join('');
   $('#mcur').textContent = (items.find(x => x[3] === cur) || items[0])[1];
@@ -234,6 +237,7 @@ async function route() {
     if (a === 'c' && b) { nav(''); return await courseView(decodeURIComponent(b)); }
     if (a === 'matrix' && canMatrix()) { nav('matrix'); return await matrixView(); }
     if (a === 'p' && b && canMatrix()) { nav('matrix'); return await personView(b); }
+    if (a === 'report' && canReport()) { nav('report'); return await reportView(); }
     if (a === 'setup' && S.me.is_admin) { nav('setup'); return await setupView(); }
     nav(''); return await homeView();
   } catch (e) { app.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p><a href="#/">Back to My training</a></div>`; }
@@ -468,6 +472,81 @@ async function personView(id) {
     } catch (e) { fail(e); }
   };
   $('#sOk').onclick = () => save(true); $('#sNo').onclick = () => save(false);
+}
+
+/* ---------- Compliance report (admins and managers): for a WorkSafe or Fair Work audit ---------- */
+const rp = { from: null, to: null, area: '' };
+const isoD = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+function evidence(r) {
+  if (r.kind === 'quiz') return `Passed quiz ${r.score ?? ''}${r.out_of ? '/' + r.out_of : ''}${r.note ? ` (${r.note})` : ''}`;
+  if (r.kind === 'read') return 'Read and ticked off';
+  if (r.kind === 'signoff') {
+    const ck = Array.isArray(r.checks) ? r.checks : [], ok = ck.filter(c => c && (c.ok === true || c === true)).length;
+    return `Signed off by ${r.by || 'trainer'}${ck.length ? ` (${ok} of ${ck.length} checks)` : ''}${r.note ? ': ' + r.note : ''}`;
+  }
+  if (r.kind === 'imported') return `Marked done by ${r.by || 'admin'}${r.note ? ': ' + r.note : ''}`;
+  return r.kind;
+}
+function csv(name, head, rows) {
+  const q = v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const blob = new Blob(['\ufeff' + [head, ...rows].map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+async function reportView() {
+  if (!rp.to) { const t = new Date(); rp.to = isoD(t); t.setFullYear(t.getFullYear() - 1); rp.from = isoD(t); }
+  app.innerHTML = '<p class="note">Loading…</p>';
+  const d = await rpc('tr_compliance', { p_from: rp.from, p_to: rp.to }, false);
+  const areas = [...new Set(d.courses.map(c => c.area || 'Other'))].sort();
+  const inArea = c => !rp.area || (c.area || 'Other') === rp.area;
+  const cs = d.courses.filter(inArea), titles = new Set(cs.map(c => c.title));
+  const gaps = d.gaps.filter(g => titles.has(g.course)), reg = d.register.filter(r => !rp.area || (r.area || 'Other') === rp.area);
+  const req = cs.reduce((a, c) => a + c.req, 0), done = cs.reduce((a, c) => a + c.done, 0);
+  const pct = req ? Math.round(done * 100 / req) : 100;
+  const reqFor = c => c.everyone ? 'Everyone' : (c.positions || []).join(', ') || 'Optional';
+  const rule = c => [c.due_days ? `within ${c.due_days} days` : '', c.refresh_months ? `refresher every ${c.refresh_months} months` : 'once', c.award_linked ? 'again after award changes' : ''].filter(Boolean).join(', ');
+  const asAt = new Date(d.generated_at).toLocaleString('en-AU', { timeZone: 'Australia/Melbourne', dateStyle: 'medium', timeStyle: 'short' });
+  app.innerHTML = `<div class="ph"><h1 class="pt"><small>${esc(d.org || '')}</small>Compliance report</h1></div>
+    <div class="printonly"><h1 style="margin:0">${esc(d.org || '')}: training and policy compliance</h1>
+      <p class="note">As at ${esc(asAt)}. Training record ${fmtD(d.from)} to ${fmtD(d.to)}${rp.area ? `, ${esc(rp.area)} only` : ''}. Produced from Hangr TrainingDay by ${esc(d.generated_by || '')}.</p></div>
+    <div class="card noprint"><div class="row" style="gap:10px;flex-wrap:wrap;align-items:end">
+      <label>From<br><input type="date" id="rF" value="${rp.from}"></label><label>To<br><input type="date" id="rT" value="${rp.to}"></label>
+      <label>Area<br><select id="rA"><option value="">Everything</option>${areas.map(a => `<option ${a === rp.area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
+      <button class="btn ghost" id="rGo">Update</button><button class="btn" id="rPr">Print or save as PDF</button>
+      <button class="btn ghost" id="rC1">Download training record (CSV)</button><button class="btn ghost" id="rC2">Download who's done what (CSV)</button></div>
+      <p class="note" style="margin-top:8px">For an audit: print this page (or save it as a PDF) and download the training record. Each person's own page under Who is trained prints too.</p></div>
+    <div class="tiles" style="margin:14px 0">
+      <div class="tile"><div class="l">Staff covered</div><div class="v">${d.staff}</div></div>
+      <div class="tile"><div class="l">Required training done</div><div class="v ${pct < 90 ? 'dn' : ''}">${pct}%</div><div class="note">${done} of ${req}</div></div>
+      <div class="tile"><div class="l">Overdue</div><div class="v ${gaps.filter(g => g.status === 'overdue').length ? 'dn' : ''}">${gaps.filter(g => g.status === 'overdue').length}</div></div>
+      <div class="tile"><div class="l">Refresher overdue</div><div class="v ${gaps.filter(g => g.status === 'expired').length ? 'dn' : ''}">${gaps.filter(g => g.status === 'expired').length}</div></div></div>
+    <div class="card"><h2>Policies and training in force <small>What staff must do, who it applies to, and where everyone is up to today.</small></h2>
+      <div class="tw rep"><table><thead><tr><th>Course or policy</th><th>Area</th><th>Applies to</th><th>Rule</th><th>Version</th><th>Required</th><th>Done</th><th>To do</th><th>Overdue</th><th>Done %</th></tr></thead><tbody>
+      ${cs.map(c => `<tr><td>${esc(c.title)}</td><td>${esc(c.area || '')}</td><td>${esc(reqFor(c))}</td><td>${esc(rule(c))}</td><td>v${c.version} · ${fmtD(c.updated_at)}</td>
+        <td>${c.req}</td><td>${c.done}${c.done_optional ? ` <span class="note">+${c.done_optional} optional</span>` : ''}</td><td>${c.open}</td><td>${c.overdue + c.expired ? `<span class="err">${c.overdue + c.expired}</span>` : 0}</td><td>${c.req ? Math.round(c.done * 100 / c.req) + '%' : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="note">Nothing in this area.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h2>Overdue <small>Required training not done by its due date, or a refresher that has lapsed.</small></h2>
+      ${gaps.length ? `<div class="tw rep"><table><thead><tr><th>Person</th><th>Course or policy</th><th>Status</th><th>Was due</th><th>Last done</th></tr></thead><tbody>
+        ${gaps.map(g => `<tr><td>${esc(g.person)}</td><td>${esc(g.course)}</td><td>${statChip(g.status)}</td><td>${fmtD(g.status === 'expired' ? g.expires_at : g.due_at)}</td><td>${fmtD(g.done_at)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="note">Nothing overdue.</p>'}</div>
+    <div class="card"><h2>Training record <small>Every completion from ${fmtD(d.from)} to ${fmtD(d.to)}, with the evidence and the version of the course they did. Records are added as people finish; they are never changed afterwards.</small></h2>
+      ${reg.length ? `<div class="tw rep"><table><thead><tr><th>Date</th><th>Person</th><th>Course or policy</th><th>Evidence</th><th>Version</th></tr></thead><tbody>
+        ${reg.map(r => `<tr><td>${fmtD(r.at)}</td><td>${esc(r.person)}</td><td>${esc(r.course)}</td><td>${esc(evidence(r))}</td><td>${r.version ? 'v' + r.version : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="note">No completions in this period.</p>'}</div>
+    ${d.award_changes.length ? `<div class="card"><h2>Award changes <small>Changes to the Dry Cleaning and Laundry Industry Award checked against our policies. When one is applied, staff redo the award-linked policies.</small></h2>
+      <div class="tw rep"><table><thead><tr><th>Reference</th><th>Effective</th><th>What changed</th><th>Policies updated</th></tr></thead><tbody>
+      ${d.award_changes.map(a => `<tr><td>${esc(a.ref)}</td><td>${fmtD(a.effective)}</td><td>${esc(a.summary || '')}</td><td>${a.applied_at ? fmtD(a.applied_at) : '<span class="err">Not yet</span>'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    <p class="note">As at ${esc(asAt)}. Produced from Hangr TrainingDay.</p>`;
+  $('#rGo').onclick = () => { rp.from = $('#rF').value || null; rp.to = $('#rT').value || null; rp.area = $('#rA').value; reportView().catch(fail); };
+  $('#rA').onchange = () => { rp.area = $('#rA').value; reportView().catch(fail); };
+  $('#rPr').onclick = () => window.print();
+  $('#rC1').onclick = () => csv(`training-record-${rp.from}-to-${rp.to}.csv`, ['Date', 'Time', 'Person', 'Course or policy', 'Area', 'Evidence', 'Score', 'Out of', 'Signed off or marked by', 'Note', 'Course version'],
+    reg.map(r => { const t = new Date(r.at); return [fmtD(r.at), t.toLocaleTimeString('en-AU', { timeZone: 'Australia/Melbourne', hour: '2-digit', minute: '2-digit' }), r.person, r.course, r.area, evidence(r), r.score, r.out_of, r.by, r.note, r.version]; }));
+  $('#rC2').onclick = async () => {
+    try {
+      const m = S.mx || (S.mx = await rpc('tr_matrix'));
+      const mc = m.courses.filter(c => titles.has(c.title));
+      const rows = [];
+      m.people.forEach(p => mc.forEach(c => { const x = p.cells?.[c.id] || {}; if (x.required || x.done_at) rows.push([p.name, (p.positions || []).join('; '), c.title, x.required ? 'Required' : 'Optional', STATUS[x.status]?.[0] || '', fmtD(x.done_at), fmtD(x.due_at), fmtD(x.expires_at), x.score ?? '']); }));
+      csv(`who-has-done-what-${rp.to}.csv`, ['Person', 'Position', 'Course or policy', 'Required', 'Status', 'Done', 'Due', 'Refresher due', 'Best quiz score'], rows);
+    } catch (e) { fail(e); }
+  };
 }
 
 /* ---------- Setup (admins): what's required, for whom, and who trains ---------- */

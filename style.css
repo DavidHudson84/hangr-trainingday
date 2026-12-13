@@ -176,3 +176,6 @@ body.ro #app button:disabled,body.ro #app input:disabled,body.ro #app textarea:d
 @media (max-width:1000px){.lp-sys{grid-template-columns:1fr}.lp-hero{grid-template-columns:1fr;gap:28px}.lp-feat{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:600px){.lp{padding:0 16px 30px}.lp-top{padding:16px 0}.lp-link{display:none}.lp-hero{padding:16px 0 30px}.lp-hero h1{font-size:32px}.lp-hero p{font-size:15.5px}.lp-feat{grid-template-columns:1fr}.lp-video{padding:10px;border-radius:12px}.lp-week{padding:20px}}
 @media (max-width:600px){.seg button{padding:5px 8px;font-size:12px}.tile .v{font-size:20px}th,td{padding:5px 6px}.card{padding:13px 13px}}
+
+.printonly{display:none}@media print{.printonly{display:block;margin-bottom:12px}.tiles{break-inside:avoid}table{font-size:11px}tr{break-inside:avoid}}
+.rep th,.rep td{text-align:left;white-space:normal;vertical-align:top}.rep td:nth-child(n+6){white-space:nowrap}
