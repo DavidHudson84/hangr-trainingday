@@ -495,7 +495,8 @@ function csv(name, head, rows) {
 async function reportView() {
   if (!rp.to) { const t = new Date(); rp.to = isoD(t); t.setFullYear(t.getFullYear() - 1); rp.from = isoD(t); }
   app.innerHTML = '<p class="note">Loading…</p>';
-  const d = await rpc('tr_compliance', { p_from: rp.from, p_to: rp.to }, false);
+  const [d, sds] = await Promise.all([rpc('tr_compliance', { p_from: rp.from, p_to: rp.to }, false), rpc('tr_sds', {}, false).catch(() => [])]);
+  const sdsDue = sds.filter(x => x.review_due);
   const areas = [...new Set(d.courses.map(c => c.area || 'Other'))].sort();
   const inArea = c => !rp.area || (c.area || 'Other') === rp.area;
   const cs = d.courses.filter(inArea), titles = new Set(cs.map(c => c.title));
@@ -523,6 +524,8 @@ async function reportView() {
       <div class="tw rep"><table><thead><tr><th>Course or policy</th><th>Area</th><th>Applies to</th><th>Rule</th><th>Version</th><th>Required</th><th>Done</th><th>To do</th><th>Overdue</th><th>Done %</th></tr></thead><tbody>
       ${cs.map(c => `<tr><td>${esc(c.title)}</td><td>${esc(c.area || '')}</td><td>${esc(reqFor(c))}</td><td>${esc(rule(c))}</td><td>v${c.version} · ${fmtD(c.updated_at)}</td>
         <td>${c.req}</td><td>${c.done}${c.done_optional ? ` <span class="note">+${c.done_optional} optional</span>` : ''}</td><td>${c.open}</td><td>${c.overdue + c.expired ? `<span class="err">${c.overdue + c.expired}</span>` : 0}</td><td>${c.req ? Math.round(c.done * 100 / c.req) + '%' : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="note">Nothing in this area.</td></tr>'}</tbody></table></div></div>
+    ${sdsDue.length ? `<div class="card alert"><b>Safety data sheet changes to review.</b> <span class="note">A supplier's sheet changed for a chemical these courses cover.${S.me?.is_admin ? ' Review each one under Setup.' : ''}</span>
+      <div class="tw rep"><table><thead><tr><th>Course</th><th>What changed</th></tr></thead><tbody>${sdsDue.map(x => `<tr><td>${esc(x.title)}</td><td style="white-space:pre-line">${esc(x.note || '')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     <div class="card"><h2>Overdue <small>Required training not done by its due date, or a refresher that has lapsed.</small></h2>
       ${gaps.length ? `<div class="tw rep"><table><thead><tr><th>Person</th><th>Course or policy</th><th>Status</th><th>Was due</th><th>Last done</th></tr></thead><tbody>
         ${gaps.map(g => `<tr><td>${esc(g.person)}</td><td>${esc(g.course)}</td><td>${statChip(g.status)}</td><td>${fmtD(g.status === 'expired' ? g.expires_at : g.due_at)}</td><td>${fmtD(g.done_at)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="note">Nothing overdue.</p>'}</div>
@@ -549,10 +552,74 @@ async function reportView() {
   };
 }
 
+/* ---------- Chemicals a course covers (Hangr SDS library). When Hangr approves a new safety data sheet whose
+   hazards, PPE, first aid or dangerous goods details changed, a course tied to that product is flagged for review;
+   the admin decides whether everyone redoes it (re-train from now) or not. ---------- */
+const sdsBadge = x => x.dg ? chip(`DG ${x.dg_class || ''}`.trim(), 'bad') : x.signal_word ? chip(x.signal_word, x.signal_word === 'Danger' ? 'bad' : 'warn') : '';
+function sdsReviewBox(c) {
+  return `<div class="card alert" style="margin:8px 0"><b>Sheet changed, review this course.</b>
+    <div class="note" style="white-space:pre-line;margin:4px 0 8px">${esc(c.note || '')}</div>
+    <p class="note">Check the course still matches the new sheet (edit it if not), then choose:</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><input data-sdsnote="${c.course_id}" placeholder="Note (optional)" style="flex:1;min-width:180px">
+      <button class="btn ghost sm" data-sdsrev="${c.course_id}" data-rt="0">Reviewed, no re-training</button>
+      <button class="btn sm" data-sdsrev="${c.course_id}" data-rt="1">Everyone redoes it</button></div></div>`;
+}
+function sdsCard(courses, sds) {
+  const by = Object.fromEntries(sds.map(x => [x.course_id, x]));
+  const rows = courses.filter(c => c.status !== 'retired').map(c => {
+    const x = by[c.id] || { products: [] };
+    return `<tr><td>${esc(c.title)}${x.review_due ? ' ' + chip('Sheet changed, review', 'bad') : ''}</td>
+      <td>${x.products.length ? x.products.map(p => `${esc(p.name)} <span class="note">${esc(p.supplier)}</span> ${sdsBadge(p)}`).join('<br>') : '<span class="note">None</span>'}</td>
+      <td><button class="btn ghost sm" data-sdspick="${c.id}">Change</button></td></tr>
+      <tr data-scx="${c.id}" hidden><td colspan="3"></td></tr>
+      ${x.review_due ? `<tr><td colspan="3">${sdsReviewBox(x)}</td></tr>` : ''}`;
+  }).join('');
+  const due = sds.filter(x => x.review_due).length;
+  return `<div class="card" id="sdsCard"><h2>Chemicals each course covers <small>Tie a course to the products it teaches from the Hangr SDS library. When Hangr approves a new sheet whose hazards, PPE, first aid or dangerous goods details changed, the course is flagged here and on the Compliance report for you to review.</small></h2>
+    ${due ? `<p class="err"><b>${due} course${due > 1 ? 's' : ''} to review</b> because a sheet changed.</p>` : ''}
+    <details ${due ? 'open' : ''}><summary>Show courses</summary><div class="tw"><table><thead><tr><th>Course</th><th>Products it covers</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></details></div>`;
+}
+function sdsWire(courses, sds) {
+  const card = $('#sdsCard'); if (!card) return;
+  const by = Object.fromEntries(sds.map(x => [x.course_id, x]));
+  card.addEventListener('click', async e => {
+    const rev = e.target.closest('[data-sdsrev]');
+    if (rev) {
+      const id = rev.dataset.sdsrev, rt = rev.dataset.rt === '1';
+      if (rt && !confirm('Everyone this course applies to will need to do it again, within its days to complete. Go ahead?')) return;
+      try {
+        await rpc('tr_sds_review', { p_course: id, p_retrain: rt, p_note: $(`[data-sdsnote="${id}"]`)?.value || null }, false);
+        toast(rt ? 'Done. Everyone redoes it.' : 'Marked as reviewed.'); setupView().catch(fail);
+      } catch (er) { fail(er); }
+      return;
+    }
+    const pk = e.target.closest('[data-sdspick]'); if (!pk) return;
+    const id = pk.dataset.sdspick, row = card.querySelector(`[data-scx="${id}"]`), cell = row.firstElementChild;
+    if (!row.hidden) { row.hidden = true; return; }
+    const picked = new Set((by[id]?.products || []).map(p => p.id));
+    cell.innerHTML = `<div class="row" style="gap:8px;margin:6px 0"><input data-q placeholder="Search the library: product or supplier" style="flex:1">
+      <button class="btn sm" data-save>Save</button><button class="btn ghost sm" data-x>Cancel</button></div>
+      <p class="note">Products on your chemical register come first.</p><div class="pos-pick" data-list style="max-height:320px"><p class="note">Loading…</p></div>`;
+    row.hidden = false;
+    const list = cell.querySelector('[data-list]');
+    const draw = items => {
+      list.innerHTML = items.map(p => `<label><input type="checkbox" value="${p.id}" ${picked.has(p.id) ? 'checked' : ''}>${esc(p.name)} <span class="note">${esc(p.supplier)}${p.on_register ? ' · on your register' : ''}</span> ${sdsBadge(p)}</label>`).join('') || '<p class="note">Nothing found.</p>';
+      $$('input', list).forEach(b => b.onchange = () => b.checked ? picked.add(b.value) : picked.delete(b.value));
+    };
+    const search = async q => { try { draw(await rpc('tr_sds_search', { p_q: q || null }, false)); } catch (er) { fail(er); } };
+    let t; cell.querySelector('[data-q]').oninput = ev => { clearTimeout(t); t = setTimeout(() => search(ev.target.value.trim()), 250); };
+    cell.querySelector('[data-x]').onclick = () => { row.hidden = true; };
+    cell.querySelector('[data-save]').onclick = async () => {
+      try { await rpc('tr_sds_set', { p_course: id, p_products: [...picked] }, false); toast('Saved.'); setupView().catch(fail); } catch (er) { fail(er); }
+    };
+    search('');
+  });
+}
+
 /* ---------- Setup (admins): what's required, for whom, and who trains ---------- */
 async function setupView() {
   app.innerHTML = '<p class="note">Loading…</p>';
-  const d = await rpc('tr_setup');
+  const [d, sds] = await Promise.all([rpc('tr_setup'), rpc('tr_sds', {}, false).catch(() => [])]);
   const posName = Object.fromEntries(d.positions.map(p => [p.id, p.title]));
   app.innerHTML = `<div class="ph"><h1 class="pt"><small>${esc(S.me.org || '')}</small>Setup</h1></div>
     <div class="card setup"><h2>Courses <small>Tick Everyone, or pick the positions that need it. Days to complete count from today for current staff and from the start date for new ones.</small></h2>
@@ -565,7 +632,8 @@ async function setupView() {
       <td><input type="number" min="0" data-due value="${c.due_days ?? ''}"></td><td><input type="number" min="0" data-ref value="${c.refresh_months ?? ''}"></td>
       <td><button class="btn sm" data-save>Save</button></td></tr>`).join('')}</tbody></table></div></div>
     <div class="card"><h2>Trainers <small>Trainers can sign off hands-on skills for anyone except themselves.</small></h2>
-      <input id="tq" placeholder="Search" style="margin-bottom:8px"><div class="pos-pick" style="max-height:360px;columns:2">${d.people.map(p => `<label data-n="${esc(p.name.toLowerCase())}"><input type="checkbox" data-tr="${p.id}" ${p.trainer ? 'checked' : ''}>${esc(p.name)}</label>`).join('')}</div></div>`;
+      <input id="tq" placeholder="Search" style="margin-bottom:8px"><div class="pos-pick" style="max-height:360px;columns:2">${d.people.map(p => `<label data-n="${esc(p.name.toLowerCase())}"><input type="checkbox" data-tr="${p.id}" ${p.trainer ? 'checked' : ''}>${esc(p.name)}</label>`).join('')}</div></div>
+    ${sdsCard(d.courses, sds)}`;
   app.querySelector('.setup').addEventListener('click', async e => {
     const btn = e.target.closest('[data-save]'); if (!btn) return;
     const tr = btn.closest('tr'), id = tr.dataset.id;
@@ -578,6 +646,7 @@ async function setupView() {
     } catch (er) { fail(er); }
   });
   $('#tq').oninput = e => { const q = e.target.value.trim().toLowerCase(); $$('label[data-n]').forEach(l => l.hidden = q && !l.dataset.n.includes(q)); };
+  sdsWire(d.courses, sds);
   $$('[data-tr]').forEach(x => x.onchange = async () => { try { await rpc('tr_set_trainer', { p_person: x.dataset.tr, p_on: x.checked }, false); toast(x.checked ? 'Trainer added.' : 'Trainer removed.'); } catch (e) { fail(e); x.checked = !x.checked; } });
 }
 
