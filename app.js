@@ -79,6 +79,12 @@ async function start() {
   if (!S.token) sb.auth.getSession().then(({ data }) => window.HangrAuth?.switcher($('#hangrApps'), 'trainingday', data.session?.access_token));
   if (S.token) pinIdleWatch();
   window.onhashchange = route; route();
+  staffMessages();
+}
+// staff announcements, full screen after sign-in (ops.hangr.au/shared/messages.js); if it can't load, nothing happens
+function staffMessages() {
+  const m = { app: 'trainingday', pin: () => S.token, token: async () => (await sb.auth.getSession()).data.session?.access_token };
+  window.HangrMessages ? HangrMessages.check(m) : (window.HangrMessagesPending = m);
 }
 
 /* PIN sign-in: the same name and PIN as SameDay. Opens only this person's own training. */
